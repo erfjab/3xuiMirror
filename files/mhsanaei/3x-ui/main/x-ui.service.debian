@@ -1,0 +1,56 @@
+# ===== Mirror package helpers (injected) =====
+MIRROR_BASE_URL="${MIRROR_BASE_URL:-${MIROR_BASE_URL:-http://127.0.0.1:8080}}"
+MIRROR_DISTRO="ubuntu"
+MIRROR_ARCH="amd64"
+
+mirror_detect_arch() {
+  local a
+  a="$(dpkg --print-architecture 2>/dev/null || uname -m)"
+  case "$a" in
+    x86_64) echo "amd64" ;;
+    aarch64|arm64) echo "arm64" ;;
+    *) echo "$a" ;;
+  esac
+}
+
+mirror_install_packages() {
+  local distro="${1:-$MIRROR_DISTRO}"
+  shift || true
+  local arch="$(mirror_detect_arch)"
+  local pkg
+  mkdir -p /tmp/mirror-debs
+
+  for pkg in "$@"; do
+    local url="$MIRROR_BASE_URL/packages/${distro}/${pkg}/${arch}.deb"
+    local out="/tmp/mirror-debs/${pkg}_${arch}.deb"
+    echo "[MIRROR] downloading $url"
+    curl -fsSL "$url" -o "$out" || {
+      echo "[MIRROR][ERR] failed downloading $pkg from mirror"
+      return 1
+    }
+  done
+
+  if ! dpkg -i /tmp/mirror-debs/*.deb; then
+    echo "[MIRROR][ERR] dpkg install failed (dependency issue)."
+    echo "[MIRROR][ERR] Offline mode forbids apt fallback. Please add missing .deb packages to mirror."
+    return 1
+  fi
+}
+# ===== /Mirror package helpers =====
+[Unit]
+Description=x-ui Service
+After=network.target
+Wants=network.target
+
+[Service]
+EnvironmentFile=-/etc/default/x-ui
+Environment="XRAY_VMESS_AEAD_FORCED=false"
+Type=simple
+WorkingDirectory=/usr/local/x-ui/
+ExecStart=/usr/local/x-ui/x-ui
+ExecReload=kill -USR1 $MAINPID
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
